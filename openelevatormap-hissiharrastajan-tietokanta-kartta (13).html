@@ -1,0 +1,2047 @@
+<!DOCTYPE html>
+<html lang="fi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>OpenElevatorMap – Hissiharrastajan tietokanta & kartta</title>
+  <meta name="description" content="OpenElevatorMap on avoin hissiharrastuksen tietokanta ja karttapalvelu." />
+  
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+
+  <style>
+    :root {
+      --bg-page: #14171c;
+      --bg-panel: #1b1f26;
+      --bg-card: #222730;
+      --bg-input: #262b36;
+      --border: #323946;
+      --text-main: #f3f4f6;
+      --text-muted: #9ca3af;
+      --accent: #38bdf8;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Montserrat', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+
+    body {
+      background: var(--bg-page);
+      color: var(--text-main);
+      height: 100dvh;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+    }
+
+    .mono {
+      font-family: 'Montserrat', sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .app-shell {
+      position: relative;
+      width: 100%;
+      max-width: 560px;
+      height: 100dvh;
+      background: var(--bg-panel);
+      border-left: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      overflow: hidden;
+    }
+
+    .map-container {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      background: #101419;
+    }
+
+    #map {
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      background: #101419;
+    }
+
+    .placing-mode #map,
+    .placing-mode .leaflet-container {
+      cursor: crosshair !important;
+    }
+
+    .placement-banner {
+      display: none;
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      right: 56px;
+      z-index: 1000;
+      background: #0284c7;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 9px 12px;
+      border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+    }
+    .placement-banner.visible { display: block; }
+
+    .map-controls {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .map-ctrl-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: rgba(27, 31, 38, 0.92);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      font-size: 17px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.45);
+    }
+    .map-ctrl-btn:hover { background: var(--bg-card); }
+
+    .map-add-pill {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 1000;
+      background: #0284c7;
+      border: 1px solid #0369a1;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 9px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.5);
+    }
+    .map-add-pill.active {
+      background: #dc2626;
+      border-color: #b91c1c;
+    }
+    .map-add-pill.hidden {
+      display: none;
+    }
+
+    .leaflet-control-attribution {
+      background: rgba(20, 23, 28, 0.78) !important;
+      color: #6b7280 !important;
+      font-size: 10px !important;
+    }
+    .leaflet-control-attribution a {
+      color: #9ca3af !important;
+    }
+
+    .oem-pin {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      font-weight: 800;
+      transition: transform 0.15s ease;
+    }
+    .oem-pin.selected {
+      box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.25), 0 0 0 2px #f59e0b;
+    }
+
+    .oem-tooltip {
+      background: #11161d !important;
+      border: 1.5px solid #f59e0b !important;
+      border-radius: 6px !important;
+      color: #f9fafb !important;
+      font-family: 'Montserrat', sans-serif !important;
+      font-size: 11px !important;
+      font-weight: 600 !important;
+      padding: 3px 8px !important;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.6) !important;
+      white-space: nowrap !important;
+    }
+    .oem-tooltip::before {
+      border-top-color: #f59e0b !important;
+    }
+
+    .drawer {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 1200;
+      height: 86dvh;
+      background: var(--bg-panel);
+      border-top: 1px solid var(--border);
+      border-radius: 20px 20px 0 0;
+      box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      will-change: transform;
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .drawer.dragging {
+      transition: none;
+    }
+
+    .drawer-handle-area {
+      padding: 10px 16px 8px;
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+      flex-shrink: 0;
+    }
+    .drawer-handle-area:active {
+      cursor: grabbing;
+    }
+
+    .drawer-handle-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      height: 18px;
+    }
+
+    .drawer-pill-bar {
+      width: 42px;
+      height: 5px;
+      border-radius: 999px;
+      background: #4b5563;
+    }
+
+    .drawer-toggle-btn {
+      position: absolute;
+      right: 0;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      border-radius: 999px;
+      padding: 3px 10px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .drawer-toggle-btn:hover {
+      color: var(--text-main);
+      border-color: var(--accent);
+    }
+
+    .controls-section {
+      padding: 4px 16px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .search-row {
+      display: flex;
+      gap: 6px;
+    }
+
+    .search-input {
+      flex: 1;
+      min-width: 0;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 12px;
+      color: var(--text-main);
+      font-size: 13px;
+      outline: none;
+    }
+    .search-input::placeholder { color: var(--text-muted); }
+    .search-input:focus { border-color: var(--accent); }
+
+    .json-btn {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      border-radius: 12px;
+      padding: 0 11px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .json-btn:hover { color: var(--text-main); border-color: var(--accent); }
+
+    .chips-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .chip {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      color: #d1d5db;
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .chip:hover { border-color: #4b5563; }
+    .chip.active {
+      background: #93c5fd;
+      border-color: #93c5fd;
+      color: #0f172a;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    .drawer-scroll-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px;
+      overscroll-behavior: contain;
+    }
+
+    .title-line {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .detail-title {
+      font-size: 20px;
+      font-weight: 700;
+      color: #f9fafb;
+    }
+
+    .status-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid;
+    }
+
+    .detail-sub {
+      font-size: 13px;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    .card-actions-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+    }
+
+    .ai-json-toggle {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .ai-json-toggle:hover { color: var(--text-main); }
+
+    .edit-btn {
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.38);
+      color: #7dd3fc;
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .edit-btn:hover {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: #38bdf8;
+      color: #fff;
+    }
+
+    .delete-btn {
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.38);
+      color: #fca5a5;
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .delete-btn:hover {
+      background: rgba(239, 68, 68, 0.24);
+      border-color: #ef4444;
+      color: #fff;
+    }
+    .delete-btn.confirming {
+      background: #dc2626;
+      border-color: #ef4444;
+      color: #fff;
+    }
+
+    .json-box {
+      display: none;
+      margin-top: 10px;
+      background: #0d1015;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      font-size: 11px;
+      color: #38bdf8;
+      white-space: pre-wrap;
+      overflow-x: auto;
+    }
+    .json-box.visible { display: block; }
+
+    .specs-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px 16px;
+      margin-top: 16px;
+    }
+
+    .spec-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .spec-label {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--text-muted);
+    }
+
+    .spec-val {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: #f3f4f6;
+    }
+
+    .mod-card {
+      margin-top: 16px;
+      background: #232832;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+    }
+
+    .mod-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px 16px;
+    }
+
+    .notes-text {
+      margin-top: 16px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: #d1d5db;
+    }
+
+    .photo-gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .photo-thumb {
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      object-fit: cover;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+    .photo-preview-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .photo-preview-item {
+      position: relative;
+      width: 74px;
+      height: 56px;
+    }
+    .photo-preview-item img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+    .photo-remove-btn {
+      position: absolute;
+      top: -6px;
+      right: -6px;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #dc2626;
+      color: #fff;
+      border: none;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    .empty-state {
+      padding: 28px 12px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 13px;
+      line-height: 1.55;
+    }
+
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      z-index: 2000;
+      background: rgba(0, 0, 0, 0.75);
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+    }
+    .modal-backdrop.open { display: flex; }
+
+    .modal-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      width: 100%;
+      max-width: 520px;
+      max-height: 90dvh;
+      overflow-y: auto;
+      padding: 18px;
+    }
+
+    .modal-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+
+    .close-btn {
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      cursor: pointer;
+    }
+
+    .form-group { margin-bottom: 11px; }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    label { display: block; font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 4px; }
+    input[type="text"], select, textarea {
+      width: 100%;
+      background: var(--bg-page);
+      border: 1px solid var(--border);
+      color: var(--text-main);
+      border-radius: 10px;
+      padding: 9px 11px;
+      font-size: 13px;
+      outline: none;
+    }
+    input[type="text"]:focus, select:focus, textarea:focus { border-color: var(--accent); }
+    .radio-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .radio-option {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--bg-page);
+      border: 1px solid var(--border);
+      padding: 7px 9px;
+      border-radius: 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 12px 0;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .submit-btn {
+      width: 100%;
+      background: #0284c7;
+      border: none;
+      color: #fff;
+      font-weight: 700;
+      font-size: 14px;
+      padding: 11px;
+      border-radius: 12px;
+      cursor: pointer;
+    }
+
+/* Tag-järjestelmän tyylit */
+.tag-modal-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 55dvh;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+.auto-tag-pill {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+
+.auto-tag-pill:hover {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.auto-tag-pill.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #0f172a;
+}
+
+.auto-tag-count {
+  background: rgba(0, 0, 0, 0.3);
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+}
+
+.auto-tag-pill.active .auto-tag-count {
+  background: rgba(15, 23, 42, 0.2);
+}
+
+.detail-tags-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 10px;
+}
+
+.mini-tag {
+  background: rgba(56, 189, 248, 0.1);
+  border: 1px solid rgba(56, 189, 248, 0.25);
+  color: #7dd3fc;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.mini-tag:hover {
+  background: rgba(56, 189, 248, 0.22);
+}
+
+/* 1. Kelluva yläpalkki + sen alla olevat kelluvat toimintonapit */
+.top-floating-wrap {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 58px; /* Jättää tilaa oikean reunan karttanapeille */
+  z-index: 1005;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.top-search-bar {
+  pointer-events: auto;
+  height: 44px;
+  background: rgba(27, 31, 38, 0.94);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  gap: 10px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.oem-brand-logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 800;
+  font-size: 13.5px;
+  letter-spacing: 0.4px;
+  color: var(--accent);
+  padding-right: 10px;
+  border-right: 1px solid var(--border);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.oem-brand-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: var(--accent);
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.top-search-input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  color: var(--text-main);
+  font-size: 13px;
+  outline: none;
+}
+.top-search-input::placeholder { color: var(--text-muted); }
+
+.top-clear-btn {
+  display: none;
+  background: var(--bg-input);
+  border: none;
+  color: var(--text-muted);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  font-size: 11px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.top-clear-btn.visible {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.top-floating-actions {
+  pointer-events: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.floating-pill-btn {
+  background: rgba(27, 31, 38, 0.92);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+.floating-pill-btn:hover {
+  border-color: var(--accent);
+  background: var(--bg-card);
+}
+
+.placement-banner {
+  top: 106px !important;
+}
+
+.leaflet-top.leaflet-left {
+  top: 106px !important;
+}
+
+/* 2. Pysyvä alapalkki (+ Lisää kohde + layerit) */
+.bottom-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1150;
+  background: rgba(27, 31, 38, 0.96);
+  backdrop-filter: blur(12px);
+  border-top: 1px solid var(--border);
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dock-add-btn {
+  background: #0284c7;
+  border: 1px solid #0369a1;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 8px 13px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: 0 2px 10px rgba(2, 132, 199, 0.35);
+}
+.dock-add-btn.active {
+  background: #dc2626;
+  border-color: #b91c1c;
+}
+
+.dock-layers-scroll {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-right: 4px;
+}
+.dock-layers-scroll::-webkit-scrollbar {
+  display: none;
+}
+.dock-layers-scroll .chip {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Nostetaan Leafletiä hieman alapalkin yläpuolelle */
+.leaflet-bottom {
+  bottom: 58px !important;
+}
+
+/* 3. Drawer toimii nyt puhtaana kohteen tietokorttina alapalkin päällä */
+.drawer {
+  z-index: 1250;
+  height: 78dvh;
+}
+
+        /* Desktop Split-Screen Layout (yli 900px ruuduille) */
+    @media (min-width: 900px) {
+      .app-shell {
+        max-width: 100vw;
+        border-left: none;
+        border-right: none;
+      }
+
+      .map-container {
+        left: 450px;
+        width: calc(100% - 450px);
+      }
+
+      .drawer {
+        top: 0;
+        left: 0;
+        right: auto;
+        bottom: 0;
+        width: 450px;
+        height: 100dvh;
+        border-top: none;
+        border-right: 1px solid var(--border);
+        border-radius: 0;
+        box-shadow: 6px 0 24px rgba(0, 0, 0, 0.45);
+        transform: none !important;
+        transition: none;
+      }
+
+      .drawer-handle-area {
+        display: none;
+      }
+
+      .controls-section {
+        padding-top: 16px;
+      }
+
+      .modal-card {
+        max-width: 600px;
+      }
+      .bottom-dock {
+        left: 450px;
+        width: calc(100% - 450px);
+      }
+      .drawer {
+        height: 100dvh;
+      }
+    }
+
+  </style>
+</head>
+<body>
+
+  <div class="app-shell">
+        <div class="map-container" id="mapContainer">
+      <!-- Kelluva yläpalkki + sen alla olevat napit -->
+      <div class="top-floating-wrap">
+        <div class="top-search-bar">
+          <div class="oem-brand-logo" title="OpenElevatorMap">
+            <span class="oem-brand-badge">⇅</span>
+            <span>OEM</span>
+          </div>
+          <input type="text" class="top-search-input" id="searchInput" placeholder="OEM · Hae osoitetta, valmistajaa, mallia..." />
+          <button type="button" class="top-clear-btn" id="clearSearchBtn" title="Tyhjennä haku">✕</button>
+        </div>
+
+        <div class="top-floating-actions">
+          <button type="button" class="floating-pill-btn" id="openTagsBtn" title="Selaa automaattisia tägejä"># Tägit</button>
+          <button type="button" class="floating-pill-btn" id="importBtn" title="Tuo kohteet GeoJSON-tiedostosta">Tuo</button>
+          <button type="button" class="floating-pill-btn" id="exportBtn" title="Lataa AI-indeksoitava GeoJSON">Vie</button>
+          <input type="file" id="importFileInput" accept=".json,.geojson,application/json,application/geo+json" style="display:none;" />
+        </div>
+      </div>
+
+      <div class="placement-banner" id="placementBanner">
+        📍 Klikkaa kartalta tarkka sijainti (rappu/rakennus)
+      </div>
+
+      <div class="map-controls">
+        <button class="map-ctrl-btn" id="zoomInBtn" title="Lähennä">+</button>
+        <button class="map-ctrl-btn" id="zoomOutBtn" title="Loitonna">−</button>
+        <button class="map-ctrl-btn" id="resetViewBtn" title="Keskitä kartta">⌖</button>
+      </div>
+
+      <div id="map"></div>
+    </div>
+
+    <!-- Pysyvä alapalkki: vasemmalla + Lisää kohde, oikealla layerit -->
+    <div class="bottom-dock" id="bottomDock">
+      <button type="button" class="dock-add-btn" id="addModeBtn">+ Lisää kohde</button>
+
+      <div class="dock-layers-scroll" id="filterChips">
+        <button class="chip active" data-filter="all">Kaikki (<span id="count-all">0</span>)</button>
+        <button class="chip" data-filter="red"><span class="dot" style="background:#ef4444"></span> Rappu lukittu</button>
+        <button class="chip" data-filter="blue"><span class="dot" style="background:#3b82f6"></span> Julkinen</button>
+        <button class="chip" data-filter="green"><span class="dot" style="background:#22c55e"></span> Rappu auki</button>
+        <button class="chip" data-filter="yellow"><span class="dot" style="background:#eab308"></span> Ei tietoa</button>
+        <button class="chip" data-filter="q"><span style="color:#f59e0b;font-weight:800">?</span> Kaipaa lisätietoa (<span id="count-q">0</span>)</button>
+        <button class="chip" data-filter="x"><span style="color:#ef4444;font-weight:800">✕</span> Ei hissiä</button>
+      </div>
+    </div>
+
+    <!-- Kohteen tietolaatikko (nousee esiin kun kohde avataan) -->
+    <div class="drawer" id="infoDrawer">
+      <div class="drawer-handle-area" id="drawerHandle">
+        <div class="drawer-handle-row">
+          <div class="drawer-pill-bar"></div>
+          <button class="drawer-toggle-btn" id="drawerToggleBtn" type="button">Sulje ↓</button>
+        </div>
+      </div>
+
+      <div class="drawer-scroll-body">
+        <div id="detailContent"></div>
+      </div>
+    </div>
+
+      <div class="controls-section">
+                <div class="search-row">
+  <input type="text" class="search-input" id="searchInput" placeholder="Hae osoitetta, valmistajaa, mallia..." />
+  <button class="json-btn" id="openTagsBtn" title="Selaa automaattisia tägejä"># Tägit</button>
+  <button class="json-btn" id="importBtn" title="Tuo kohteet GeoJSON-tiedostosta">Tuo</button>
+  <button class="json-btn" id="exportBtn" title="Lataa AI-indeksoitava GeoJSON">Vie</button>
+  <input type="file" id="importFileInput" accept=".json,.geojson,application/json,application/geo+json" style="display:none;" />
+</div>
+
+
+        <div class="chips-wrap" id="filterChips">
+          <button class="chip active" data-filter="all">Kaikki (<span id="count-all">0</span>)</button>
+          <button class="chip" data-filter="red"><span class="dot" style="background:#ef4444"></span> Rappu lukittu</button>
+          <button class="chip" data-filter="blue"><span class="dot" style="background:#3b82f6"></span> Julkinen</button>
+          <button class="chip" data-filter="green"><span class="dot" style="background:#22c55e"></span> Rappu auki</button>
+          <button class="chip" data-filter="yellow"><span class="dot" style="background:#eab308"></span> Ei tietoa</button>
+          <button class="chip" data-filter="q"><span style="color:#f59e0b;font-weight:800">?</span> Kaipaa lisätietoa (<span id="count-q">0</span>)</button>
+          <button class="chip" data-filter="x"><span style="color:#ef4444;font-weight:800">✕</span> Ei hissiä</button>
+        </div>
+      </div>
+
+      <div class="drawer-scroll-body">
+        <div id="detailContent"></div>
+      </div>
+    </div>
+  </div>
+
+    <div class="modal-backdrop" id="addModal">
+    <div class="modal-card">
+      <div class="modal-top">
+        <div>
+          <div style="font-size:17px;font-weight:700;" id="modalTitle">Lisää uusi kohde kartalle</div>
+          <div class="mono" style="font-size:12px;color:var(--text-muted);" id="coordsLabel">60.1699, 24.9384</div>
+        </div>
+        <button class="close-btn" id="closeModalBtn">✕</button>
+      </div>
+
+      <form id="elevatorForm">
+        <div class="form-row">
+          <div class="form-group">
+            <label>Osoite / Rakennus *</label>
+            <input type="text" id="f_address" required placeholder="esim. Kivelänkatu 3" />
+          </div>
+          <div class="form-group">
+            <label>Kiinteistö / Kaupunki</label>
+            <input type="text" id="f_city" placeholder="esim. Helsinki" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Kartan status / värikoodi *</label>
+          <select id="f_status">
+            <option value="red">🔴 Punainen – Rappu lukittu</option>
+            <option value="blue">🔵 Sininen – Julkinen</option>
+            <option value="green">🟢 Vihreä – Rappu auki</option>
+            <option value="yellow">🟡 Keltainen – Ei tietoa onko auki vai lukittu</option>
+            <option value="q">❓ ? – Hissi on, mutta kaipaa lisätietoa</option>
+            <option value="x">❌ X – Ei hissiä</option>
+          </select>
+        </div>
+
+        <div id="elevatorFieldsWrapper">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Valmistaja</label>
+              <input type="text" id="f_manufacturer" placeholder="esim. Kone, Graham Brothers, Otis" />
+            </div>
+            <div class="form-group">
+              <label>Valmistusvuosi (1891–2027)</label>
+              <select id="f_year"></select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label>Alkup. valmistusmalli</label>
+              <input type="text" id="f_origModel" placeholder="esim. NPN2, HM1" />
+            </div>
+            <div class="form-group">
+              <label>Sarjanumero</label>
+              <input type="text" id="f_serial" placeholder="esim. H2784" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label>Kerrosten määrä</label>
+              <select id="f_floors"></select>
+            </div>
+            <div class="form-group">
+              <label>Painiketyyppi</label>
+              <input type="text" id="f_buttons" placeholder="esim. Kone NPN4" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Hissin ovityyppi</label>
+            <div class="radio-grid">
+              <label class="radio-option"><input type="radio" name="f_doorType" value="Veräjä" checked /> Veräjä</label>
+              <label class="radio-option"><input type="radio" name="f_doorType" value="Sisäoveton" /> Sisäoveton</label>
+              <label class="radio-option"><input type="radio" name="f_doorType" value="Sisäovellinen" /> Sisäovellinen</label>
+              <label class="radio-option"><input type="radio" name="f_doorType" value="Automaattinen" /> Automaattinen</label>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>Moottorityyppi</label>
+            <div class="radio-grid">
+              <label class="radio-option"><input type="radio" name="f_driveType" value="Köysihissi (ylhäältä vedettävä)" checked /> Köysihissi (ylhäältä vedettävä)</label>
+              <label class="radio-option"><input type="radio" name="f_driveType" value="Köysihissi (alhaalta vedettävä)" /> Köysihissi (alhaalta vedettävä)</label>
+              <label class="radio-option"><input type="radio" name="f_driveType" value="Hydraulinen" /> Hydraulinen</label>
+              <label class="radio-option"><input type="radio" name="f_driveType" value="Chain driven" /> Chain driven</label>
+            </div>
+          </div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="f_isModernized" />
+            Hissi on modernisoitu
+          </label>
+
+          <div id="modFieldsSection" style="display:none; background:#232832; padding:12px; border-radius:12px; margin-bottom:12px; border:1px solid var(--border);">
+            <div class="form-row">
+              <div class="form-group">
+                <label>Modernisoija</label>
+                <input type="text" id="f_modBy" placeholder="esim. Kone, Otis" />
+              </div>
+              <div class="form-group">
+                <label>Modernisointivuosi (1891–2027)</label>
+                <select id="f_modYear"></select>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-group">
+                <label>Modernisointimalli</label>
+                <input type="text" id="f_modModel" placeholder="esim. ReSolve, Gen2" />
+              </div>
+              <div class="form-group">
+                <label>Modernisoinnin sarjanumero</label>
+                <input type="text" id="f_modSerial" placeholder="esim. ei muuttunut" />
+              </div>
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label>Mod-painiketyyppi</label>
+              <input type="text" id="f_modButtons" placeholder="esim. Kone NPN8" />
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Huomiot / Arkistolähde / YouTube-linkki</label>
+          <textarea id="f_notes" rows="2" placeholder="Lisätiedot hissistä..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <label>Kuvat hissistä (pakataan automaattisesti)</label>
+          <input type="file" id="f_photos" accept="image/*" multiple style="font-size:12px; color:var(--text-muted);" />
+          <div class="photo-preview-wrap" id="photoPreview"></div>
+        </div>
+
+        <button type="submit" class="submit-btn" id="submitBtn">Tallenna kohde kartalle</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="tagsModal">
+    <div class="modal-card">
+      <div class="modal-top">
+        <div>
+          <div style="font-size:17px;font-weight:700;">Automaattiset tägit</div>
+          <div style="font-size:12px;color:var(--text-muted);">Klikkaa tägiä suodattaaksesi kartan kohteita</div>
+        </div>
+        <button class="close-btn" id="closeTagsModalBtn">✕</button>
+      </div>
+
+      <div style="margin-bottom: 12px; display: flex; gap: 8px;">
+        <input type="text" id="tagSearchInput" placeholder="Suodata tägejä (esim. 1950-luku, Kone, Veräjä)..." />
+        <button class="json-btn" id="clearTagFilterBtn" style="display:none; color:#fca5a5; border-color:rgba(239,68,68,0.4);">Tyhjennä</button>
+      </div>
+
+      <div class="tag-modal-list" id="tagsModalList"></div>
+    </div>
+  </div>
+
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+
+  <script>
+    const STORAGE_KEY = 'openelevatormap_data_v1';
+    let elevators = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+
+    function saveToStorage() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(elevators));
+    }
+
+    const statusMeta = {
+      red:    { label: "Rappu lukittu", color: "#ef4444" },
+      blue:   { label: "Julkinen", color: "#3b82f6" },
+      green:  { label: "Rappu auki", color: "#22c55e" },
+      yellow: { label: "Ei tietoa", color: "#eab308" },
+      q:      { label: "Kaipaa lisätietoa", color: "#f59e0b" },
+      x:      { label: "Ei hissiä", color: "#ef4444" }
+    };
+
+    const DEFAULT_CENTER = [60.1699, 24.9384];
+    const DEFAULT_ZOOM = 13;
+
+    const map = L.map('map', {
+      zoomControl: false,
+      attributionControl: true
+    }).setView(DEFAULT_CENTER, DEFAULT_ZOOM);
+
+    const host = 'server.arcgis' + 'online.com';
+    const esriBase = 'https://' + host + '/ArcGIS/rest/services/Canvas';
+
+    // Tumma taustakerros (ilman API-avainta)
+    L.tileLayer(esriBase + '/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+      attribution: 'Tiles &copy; Esri',
+      maxZoom: 19,
+      maxNativeZoom: 16
+    }).addTo(map);
+
+    // Kadunnimet ja paikannimet päälle
+    L.tileLayer(esriBase + '/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+      maxZoom: 19,
+      maxNativeZoom: 16
+    }).addTo(map);
+
+
+
+    L.control.scale({ imperial: false, position: 'topleft' }).addTo(map);
+
+    let markersLayer = L.layerGroup().addTo(map);
+    let currentFilter = "all";
+    let searchQuery = "";
+    let selectedId = null;
+    let editingId = null;
+    let currentPhotos = [];
+    let isPlacingMode = false;
+    let pendingLatLng = null;
+    let deleteConfirmTimer = null;
+
+let activeTag = null;
+
+// Generoi tägit automaattisesti yksittäisen hissin tiedoista
+function generateTagsForElevator(e) {
+  const tags = new Set();
+
+  if (e.status === 'x') {
+    tags.add('#ei-hissiä');
+    if (e.city) tags.add('#' + e.city.trim().toLowerCase());
+    return Array.from(tags);
+  }
+
+  // Valmistaja & kaupunki
+  if (e.manufacturer) tags.add('#' + e.manufacturer.trim().toLowerCase());
+  if (e.city) tags.add('#' + e.city.trim().toLowerCase());
+
+  // Vuosikymmen ja ikäluokka
+  const y = parseInt(e.year, 10);
+  if (!isNaN(y)) {
+    const decade = Math.floor(y / 10) * 10;
+    tags.add(`#${decade}-luku`);
+    if (y < 1940) tags.add('#sotaa-edeltävä');
+    if (y < 1960) tags.add('#historiallinen');
+  }
+
+  // Ovi- ja moottorityypit
+  if (e.doorType) tags.add('#' + e.doorType.trim().toLowerCase());
+  if (e.driveType) {
+    if (e.driveType.includes('ylhäältä')) tags.add('#köysihissi-ylä');
+    else if (e.driveType.includes('alhaalta')) tags.add('#köysihissi-ala');
+    else tags.add('#' + e.driveType.trim().toLowerCase());
+  }
+
+  // Mallit & painikkeet
+  if (e.origModel) tags.add('#' + e.origModel.trim().toLowerCase());
+  if (e.buttons) tags.add('#' + e.buttons.trim().toLowerCase());
+
+  // Kerrokset
+  const fl = parseInt(e.floors, 10);
+  if (!isNaN(fl)) {
+    if (fl >= 8) tags.add('#korkea-rakennus');
+    if (fl <= 3) tags.add('#matala-rakennus');
+  }
+
+  // Modernisointi & kuvat
+  if (e.isModernized) {
+    tags.add('#modernisoitu');
+    if (e.modBy) tags.add('#mod-' + e.modBy.trim().toLowerCase());
+    if (e.modModel) tags.add('#' + e.modModel.trim().toLowerCase());
+  } else if (e.manufacturer) {
+    tags.add('#alkuperäiskuntoinen');
+  }
+
+  if (e.photos && e.photos.length > 0) tags.add('#kuvallinen');
+
+  return Array.from(tags);
+}
+
+// Kerää kaikki tägit ja niiden esiintymismäärät
+function getAllTagsWithCounts() {
+  const counts = {};
+  elevators.forEach(e => {
+    generateTagsForElevator(e).forEach(tag => {
+      counts[tag] = (counts[tag] || 0) + 1;
+    });
+  });
+  return Object.entries(counts)
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
+}
+
+function renderTagsModal(filterText = '') {
+  const listEl = document.getElementById('tagsModalList');
+  const clearBtn = document.getElementById('clearTagFilterBtn');
+  clearBtn.style.display = activeTag ? 'inline-block' : 'none';
+
+  const allTags = getAllTagsWithCounts().filter(t =>
+    t.tag.toLowerCase().includes(filterText.toLowerCase())
+  );
+
+  if (allTags.length === 0) {
+    listEl.innerHTML = '<div style="color:var(--text-muted);font-size:13px;">Ei tägejä vielä. Lisää kohteita kartalle!</div>';
+    return;
+  }
+
+  listEl.innerHTML = allTags.map(({ tag, count }) => `
+    <button type="button" class="auto-tag-pill ${activeTag === tag ? 'active' : ''}" onclick="toggleTagFilter('${tag}')">
+      <span>${tag}</span>
+      <span class="auto-tag-count mono">${count}</span>
+    </button>
+  `).join('');
+}
+
+function toggleTagFilter(tag) {
+  activeTag = (activeTag === tag) ? null : tag;
+  const openBtn = document.getElementById('openTagsBtn');
+  if (activeTag) {
+    openBtn.textContent = activeTag;
+    openBtn.style.borderColor = 'var(--accent)';
+    openBtn.style.color = 'var(--accent)';
+  } else {
+    openBtn.textContent = '# Tägit';
+    openBtn.style.borderColor = '';
+    openBtn.style.color = '';
+  }
+  renderTagsModal(document.getElementById('tagSearchInput').value);
+  renderMap();
+}
+
+// Tapahtumakuuntelijat tag-ikkunalle
+document.getElementById('openTagsBtn').addEventListener('click', () => {
+  document.getElementById('tagSearchInput').value = '';
+  renderTagsModal();
+  document.getElementById('tagsModal').classList.add('open');
+});
+
+document.getElementById('closeTagsModalBtn').addEventListener('click', () => {
+  document.getElementById('tagsModal').classList.remove('open');
+});
+
+document.getElementById('tagSearchInput').addEventListener('input', (e) => {
+  renderTagsModal(e.target.value);
+});
+
+document.getElementById('clearTagFilterBtn').addEventListener('click', () => {
+  if (activeTag) toggleTagFilter(activeTag);
+});
+
+    const drawer = document.getElementById('infoDrawer');
+    const drawerHandle = document.getElementById('drawerHandle');
+    const drawerToggleBtn = document.getElementById('drawerToggleBtn');
+
+    let drawerState = 'half';
+    let currentTranslateY = 0;
+
+        function getSnapPositions() {
+      const drawerHeight = drawer.offsetHeight;
+      return {
+        full: 0,
+        half: Math.round(drawerHeight * 0.35),
+        collapsed: drawerHeight + 30 // Piiloutuu kokonaan ruudun alareunan alle
+      };
+    }
+
+    function setDrawerState(state) {
+      drawerState = state;
+      const snaps = getSnapPositions();
+      currentTranslateY = snaps[state];
+      drawer.style.transform = `translateY(${currentTranslateY}px)`;
+
+      if (state === 'full') {
+        drawerToggleBtn.textContent = 'Pienennä ↓';
+      } else {
+        drawerToggleBtn.textContent = 'Sulje ↓';
+      }
+    }
+
+    drawerToggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setDrawerState('collapsed');
+    });
+
+
+    let isDraggingDrawer = false;
+    let dragStartY = 0;
+    let dragStartTranslate = 0;
+    let dragMoved = false;
+
+    drawerHandle.addEventListener('pointerdown', (e) => {
+      if (e.target === drawerToggleBtn) return;
+      isDraggingDrawer = true;
+      dragMoved = false;
+      dragStartY = e.clientY;
+      dragStartTranslate = currentTranslateY;
+      drawer.classList.add('dragging');
+      drawerHandle.setPointerCapture(e.pointerId);
+    });
+
+    drawerHandle.addEventListener('pointermove', (e) => {
+      if (!isDraggingDrawer) return;
+      const deltaY = e.clientY - dragStartY;
+      if (Math.abs(deltaY) > 4) dragMoved = true;
+
+      const snaps = getSnapPositions();
+      const nextY = Math.max(0, Math.min(snaps.collapsed, dragStartTranslate + deltaY));
+      currentTranslateY = nextY;
+      drawer.style.transform = `translateY(${nextY}px)`;
+    });
+
+    drawerHandle.addEventListener('pointerup', (e) => {
+      if (!isDraggingDrawer) return;
+      isDraggingDrawer = false;
+      drawer.classList.remove('dragging');
+      drawerHandle.releasePointerCapture(e.pointerId);
+
+      if (!dragMoved) {
+        if (drawerState === 'collapsed') setDrawerState('half');
+        else if (drawerState === 'half') setDrawerState('full');
+        else setDrawerState('half');
+        return;
+      }
+
+      const snaps = getSnapPositions();
+      const entries = Object.entries(snaps);
+      entries.sort((a, b) => Math.abs(a[1] - currentTranslateY) - Math.abs(b[1] - currentTranslateY));
+      setDrawerState(entries[0][0]);
+    });
+
+        window.addEventListener('resize', () => {
+      setDrawerState(drawerState);
+      map.invalidateSize();
+    });
+
+    document.getElementById('zoomInBtn').addEventListener('click', () => map.zoomIn());
+    document.getElementById('zoomOutBtn').addEventListener('click', () => map.zoomOut());
+    document.getElementById('resetViewBtn').addEventListener('click', () => {
+      const sel = elevators.find(e => e.id === selectedId);
+      if (sel) centerMapAboveDrawer(sel.lat, sel.lng);
+      else map.setView(DEFAULT_CENTER, DEFAULT_ZOOM);
+    });
+
+        function centerMapAboveDrawer(lat, lng) {
+      const isDesktop = window.innerWidth >= 900;
+      const offsetLat = (isDesktop || drawerState === 'collapsed') ? 0 : -0.0012;
+      map.panTo([lat + offsetLat, lng]);
+    }
+
+
+    function populateSelects() {
+      [document.getElementById('f_year'), document.getElementById('f_modYear')].forEach(sel => {
+        const empty = document.createElement('option');
+        empty.value = "";
+        empty.textContent = "Tuntematon / Ei valittu";
+        sel.appendChild(empty);
+        for (let y = 2027; y >= 1891; y--) {
+          const opt = document.createElement('option');
+          opt.value = y;
+          opt.textContent = y;
+          sel.appendChild(opt);
+        }
+      });
+
+      const fSel = document.getElementById('f_floors');
+      const fEmpty = document.createElement('option');
+      fEmpty.value = "";
+      fEmpty.textContent = "Ei tietoa";
+      fSel.appendChild(fEmpty);
+      for (let f = 2; f <= 40; f++) {
+        const opt = document.createElement('option');
+        opt.value = f;
+        opt.textContent = `${f} kerrosta`;
+        fSel.appendChild(opt);
+      }
+    }
+
+    function getFiltered() {
+  return elevators.filter(e => {
+    if (activeTag && !generateTagsForElevator(e).includes(activeTag)) return false;
+    if (currentFilter === "modernized" && !e.isModernized) return false;
+    if (currentFilter !== "all" && currentFilter !== "modernized" && e.status !== currentFilter) return false;
+    if (searchQuery.trim() !== "") {
+      const q = searchQuery.toLowerCase();
+      const hay = [
+        e.address, e.city, e.manufacturer, e.year,
+        e.origModel, e.serial, e.modBy, e.modModel, e.buttons, e.notes,
+        ...generateTagsForElevator(e)
+      ].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+
+    function renderMap() {
+      markersLayer.clearLayers();
+
+      document.getElementById('count-all').textContent = elevators.length;
+      document.getElementById('count-q').textContent = elevators.filter(e => e.status === 'q').length;
+
+      const list = getFiltered();
+
+      list.forEach(item => {
+        const isSel = item.id === selectedId;
+        const meta = statusMeta[item.status] || statusMeta.yellow;
+        let html = '';
+        let size = 16;
+
+        if (item.status === 'x') {
+          size = 20;
+          html = `<div class="oem-pin ${isSel ? 'selected' : ''}" style="width:20px;height:20px;color:#ef4444;font-size:15px;">✕</div>`;
+        } else if (item.status === 'q') {
+          size = 20;
+          html = `<div class="oem-pin ${isSel ? 'selected' : ''}" style="width:20px;height:20px;background:#1b1f26;border:2px solid #f59e0b;color:#f59e0b;font-size:11px;">?</div>`;
+        } else {
+          size = isSel ? 16 : 13;
+          html = `<div class="oem-pin ${isSel ? 'selected' : ''}" style="width:${size}px;height:${size}px;background:${meta.color};border:2px solid #101419;"></div>`;
+        }
+
+        const icon = L.divIcon({
+          className: '',
+          html: html,
+          iconSize: [size, size],
+          iconAnchor: [size / 2, size / 2]
+        });
+
+        const marker = L.marker([item.lat, item.lng], { icon }).addTo(markersLayer);
+
+        if (isSel) {
+          const labelText = `${item.address}${item.manufacturer ? ' · ' + item.manufacturer : ''}`;
+          marker.bindTooltip(labelText, {
+            permanent: true,
+            direction: 'top',
+            offset: [0, -10],
+            className: 'oem-tooltip'
+          }).openTooltip();
+        }
+
+        marker.on('click', () => {
+          if (drawerState === 'collapsed') setDrawerState('half');
+          selectElevator(item.id, true);
+        });
+      });
+
+     
+    }
+
+    function showEmptyState() {
+      selectedId = null;
+      document.getElementById('detailContent').innerHTML =
+        '<div class="empty-state">Kartta on tyhjä. Lisää ensimmäinen kohde painamalla vasemman yläkulman <strong>+ Lisää kohde</strong> -painiketta ja klikkaamalla sijaintia kartalta.</div>';
+      renderMap();
+    }
+
+    function handleDeleteClick(id) {
+      const btn = document.getElementById('deleteElevatorBtn');
+      if (!btn) return;
+
+      if (!btn.classList.contains('confirming')) {
+        btn.classList.add('confirming');
+        btn.textContent = 'Vahvista poisto?';
+        clearTimeout(deleteConfirmTimer);
+        deleteConfirmTimer = setTimeout(() => {
+          const currentBtn = document.getElementById('deleteElevatorBtn');
+          if (currentBtn) {
+            currentBtn.classList.remove('confirming');
+            currentBtn.textContent = 'Poista kohde';
+          }
+        }, 3500);
+        return;
+      }
+
+      clearTimeout(deleteConfirmTimer);
+      elevators = elevators.filter(e => e.id !== id);
+      saveToStorage();
+
+      if (elevators.length > 0) {
+        selectElevator(elevators[0].id, false);
+      } else {
+        showEmptyState();
+      }
+    }
+
+    function renderPhotoPreview() {
+      const wrap = document.getElementById('photoPreview');
+      if (!wrap) return;
+      wrap.innerHTML = currentPhotos.map((src, idx) => `
+        <div class="photo-preview-item">
+          <img src="${src}" alt="Hissikuva" />
+          <button type="button" class="photo-remove-btn" onclick="removePhoto(${idx})">✕</button>
+        </div>
+      `).join('');
+    }
+
+    function removePhoto(index) {
+      currentPhotos.splice(index, 1);
+      renderPhotoPreview();
+    }
+
+    function compressImage(file) {
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const maxW = 1000;
+            const scale = Math.min(1, maxW / img.width);
+            canvas.width = img.width * scale;
+            canvas.height = img.height * scale;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL('image/jpeg', 0.78));
+          };
+          img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    document.getElementById('f_photos').addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files);
+      for (const file of files) {
+        const compressed = await compressImage(file);
+        currentPhotos.push(compressed);
+      }
+      renderPhotoPreview();
+      e.target.value = '';
+    });
+
+    function openEditModal(id) {
+      const item = elevators.find(e => e.id === id);
+      if (!item) return;
+
+      editingId = id;
+      pendingLatLng = { lat: item.lat, lng: item.lng };
+
+      document.getElementById('modalTitle').textContent = 'Muokkaa kohdetta';
+      document.getElementById('submitBtn').textContent = 'Tallenna muutokset';
+      document.getElementById('coordsLabel').textContent =
+        `${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}`;
+
+      document.getElementById('f_address').value = item.address || '';
+      document.getElementById('f_city').value = item.city || '';
+      document.getElementById('f_status').value = item.status || 'red';
+      document.getElementById('f_manufacturer').value = item.manufacturer || '';
+      document.getElementById('f_year').value = item.year || '';
+      document.getElementById('f_origModel').value = item.origModel || '';
+      document.getElementById('f_serial').value = item.serial || '';
+      document.getElementById('f_floors').value = item.floors || '';
+      document.getElementById('f_buttons').value = item.buttons || '';
+
+      const doorRadio = document.querySelector(`input[name="f_doorType"][value="${item.doorType}"]`);
+      if (doorRadio) doorRadio.checked = true;
+
+      const driveRadio = document.querySelector(`input[name="f_driveType"][value="${item.driveType}"]`);
+      if (driveRadio) driveRadio.checked = true;
+
+      const isMod = Boolean(item.isModernized);
+      document.getElementById('f_isModernized').checked = isMod;
+      document.getElementById('modFieldsSection').style.display = isMod ? 'block' : 'none';
+      document.getElementById('f_modBy').value = item.modBy || '';
+      document.getElementById('f_modYear').value = item.modYear || '';
+      document.getElementById('f_modModel').value = item.modModel || '';
+      document.getElementById('f_modSerial').value = item.modSerial || '';
+      document.getElementById('f_modButtons').value = item.modButtons || '';
+
+      document.getElementById('f_notes').value = item.notes || '';
+      document.getElementById('elevatorFieldsWrapper').style.display = item.status === 'x' ? 'none' : 'block';
+
+      currentPhotos = Array.isArray(item.photos) ? [...item.photos] : [];
+      renderPhotoPreview();
+
+      document.getElementById('addModal').classList.add('open');
+    }
+
+    function resetFormState() {
+      editingId = null;
+      document.getElementById('elevatorForm').reset();
+      document.getElementById('modalTitle').textContent = 'Lisää uusi kohde kartalle';
+      document.getElementById('submitBtn').textContent = 'Tallenna kohde kartalle';
+      document.getElementById('modFieldsSection').style.display = 'none';
+      document.getElementById('elevatorFieldsWrapper').style.display = 'block';
+      currentPhotos = [];
+      renderPhotoPreview();
+    }
+
+    function selectElevator(id, panMap = false) {
+      const item = elevators.find(e => e.id === id);
+      if (!item) return;
+      selectedId = id;
+      clearTimeout(deleteConfirmTimer);
+      const meta = statusMeta[item.status] || statusMeta.yellow;
+
+      if (panMap) {
+        centerMapAboveDrawer(item.lat, item.lng);
+      }
+
+      const aiJson = {
+        "@context": "https://schema.org",
+        "@type": "Place",
+        "name": `${item.address} Elevator`,
+        "address": item.address,
+        "geo": { "@type": "GeoCoordinates", "latitude": Number(item.lat.toFixed(5)), "longitude": Number(item.lng.toFixed(5)) },
+        "additionalProperty": [
+          { "@type": "PropertyValue", "name": "Status", "value": meta.label },
+          { "@type": "PropertyValue", "name": "Manufacturer", "value": item.manufacturer || "Unknown" },
+          { "@type": "PropertyValue", "name": "YearBuilt", "value": item.year || "Unknown" },
+          ...(item.origModel ? [{ "@type": "PropertyValue", "name": "OriginalModel", "value": item.origModel }] : []),
+          ...(item.serial ? [{ "@type": "PropertyValue", "name": "SerialNumber", "value": item.serial }] : []),
+          ...(item.isModernized ? [
+            { "@type": "PropertyValue", "name": "ModernizedBy", "value": item.modBy },
+            { "@type": "PropertyValue", "name": "ModernizationYear", "value": item.modYear }
+          ] : [])
+        ]
+      };
+
+      let specsHtml = '';
+      if (item.status !== 'x') {
+        specsHtml = `<div class="specs-grid">
+          <div class="spec-item"><span class="spec-label">Valmistaja</span><span class="spec-val">${item.manufacturer || 'Ei tietoa'}</span></div>
+          <div class="spec-item"><span class="spec-label">Valmistusvuosi (1891–2027)</span><span class="spec-val mono">${item.year || 'Ei tietoa'}</span></div>
+          ${(!item.isModernized || item.origModel) ? `<div class="spec-item"><span class="spec-label">Alkup. valmistusmalli</span><span class="spec-val">${item.origModel || 'Ei tietoa'}</span></div>` : ''}
+          <div class="spec-item"><span class="spec-label">Sarjanumero</span><span class="spec-val mono">${item.serial || 'Ei tietoa'}</span></div>
+          <div class="spec-item"><span class="spec-label">Kerrosten määrä</span><span class="spec-val">${item.floors ? item.floors + ' kerrosta' : 'Ei tietoa'}</span></div>
+          <div class="spec-item"><span class="spec-label">Hissin ovityyppi</span><span class="spec-val">${item.doorType || 'Ei tietoa'}</span></div>
+          <div class="spec-item"><span class="spec-label">Moottorityyppi</span><span class="spec-val">${item.driveType || 'Ei tietoa'}</span></div>
+          <div class="spec-item"><span class="spec-label">Painiketyyppi</span><span class="spec-val">${item.buttons || 'Ei tietoa'}</span></div>
+        </div>`;
+      }
+
+      let modHtml = '';
+      if (item.isModernized && item.status !== 'x') {
+        modHtml = `<div class="mod-card">
+          <div class="mod-grid">
+            <div class="spec-item"><span class="spec-label">Modernisoija</span><span class="spec-val">${item.modBy || 'Ei tietoa'}</span></div>
+            <div class="spec-item"><span class="spec-label">Modernisointivuosi</span><span class="spec-val mono">${item.modYear || 'Ei tietoa'}</span></div>
+            <div class="spec-item"><span class="spec-label">Modernisointimalli</span><span class="spec-val">${item.modModel || 'tuntematon'}</span></div>
+            <div class="spec-item"><span class="spec-label">Modernisoinnin sarjanumero</span><span class="spec-val mono">${item.modSerial || 'ei muuttunut'}</span></div>
+            <div class="spec-item"><span class="spec-label">Mod-painiketyyppi</span><span class="spec-val">${item.modButtons || 'Ei tietoa'}</span></div>
+          </div>
+        </div>`;
+      }
+
+      document.getElementById('detailContent').innerHTML = `
+        <div class="title-line">
+          <span class="detail-title">${item.address}</span>
+          <span class="status-pill" style="background:${meta.color}22; color:${meta.color}; border-color:${meta.color}66;">${meta.label}</span>
+        </div>
+        <div class="detail-sub">${item.city ? item.city + ' · ' : ''}<span class="mono">${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}</span></div>
+        <div class="card-actions-row">
+          <button class="ai-json-toggle" onclick="toggleJson()">Näytä AI-JSON</button>
+          <button class="edit-btn" onclick="openEditModal('${item.id}')">Muokkaa</button>
+          <button class="delete-btn" id="deleteElevatorBtn" onclick="handleDeleteClick('${item.id}')">Poista kohde</button>
+        </div>
+        <pre class="json-box mono" id="jsonBox">${JSON.stringify(aiJson, null, 2)}</pre>
+        ${specsHtml}
+        ${modHtml}
+${(() => {
+  const itemTags = generateTagsForElevator(item);
+  if (!itemTags.length) return '';
+  return `<div class="detail-tags-row">
+    ${itemTags.map(t => `<span class="mini-tag" onclick="toggleTagFilter('${t}')">${t}</span>`).join('')}
+  </div>`;
+})()}
+        ${item.notes ? `<div class="notes-text">${item.notes}</div>` : ''}
+        ${(item.photos && item.photos.length > 0) ? `
+          <div class="photo-gallery">
+            ${item.photos.map(src => `<img src="${src}" class="photo-thumb" onclick="window.open('${src}', '_blank')" alt="Kuva hissistä" />`).join('')}
+          </div>
+        ` : ''}
+      `;
+
+      renderMap();
+    }
+
+    function toggleJson() {
+      const box = document.getElementById('jsonBox');
+      if (box) box.classList.toggle('visible');
+    }
+
+    const addModeBtn = document.getElementById('addModeBtn');
+    const placementBanner = document.getElementById('placementBanner');
+    const mapContainer = document.getElementById('mapContainer');
+
+    addModeBtn.addEventListener('click', () => {
+      isPlacingMode = !isPlacingMode;
+      mapContainer.classList.toggle('placing-mode', isPlacingMode);
+      addModeBtn.classList.toggle('active', isPlacingMode);
+      addModeBtn.textContent = isPlacingMode ? '✕ Peruuta' : '+ Lisää kohde';
+      placementBanner.classList.toggle('visible', isPlacingMode);
+      if (isPlacingMode) {
+        addModeBtn.classList.add('hidden');
+        setDrawerState('collapsed');
+      } else {
+        addModeBtn.classList.remove('hidden');
+      }
+    });
+
+    map.on('click', (e) => {
+      if (!isPlacingMode) return;
+      resetFormState();
+      pendingLatLng = e.latlng;
+
+      isPlacingMode = false;
+      mapContainer.classList.remove('placing-mode');
+      addModeBtn.classList.remove('active', 'hidden');
+      addModeBtn.textContent = '+ Lisää kohde';
+      placementBanner.classList.remove('visible');
+
+      document.getElementById('coordsLabel').textContent =
+        `${pendingLatLng.lat.toFixed(5)}, ${pendingLatLng.lng.toFixed(5)}`;
+      document.getElementById('addModal').classList.add('open');
+    });
+
+    document.getElementById('closeModalBtn').addEventListener('click', () => {
+      document.getElementById('addModal').classList.remove('open');
+      resetFormState();
+    });
+
+    document.getElementById('f_isModernized').addEventListener('change', (e) => {
+      document.getElementById('modFieldsSection').style.display = e.target.checked ? 'block' : 'none';
+    });
+
+    document.getElementById('f_status').addEventListener('change', (e) => {
+      document.getElementById('elevatorFieldsWrapper').style.display = e.target.value === 'x' ? 'none' : 'block';
+    });
+
+    document.getElementById('elevatorForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (!pendingLatLng && !editingId) return;
+
+      const doorRadio = document.querySelector('input[name="f_doorType"]:checked');
+      const driveRadio = document.querySelector('input[name="f_driveType"]:checked');
+      const isMod = document.getElementById('f_isModernized').checked;
+
+      const formData = {
+        address: document.getElementById('f_address').value.trim(),
+        city: document.getElementById('f_city').value.trim(),
+        status: document.getElementById('f_status').value,
+        manufacturer: document.getElementById('f_manufacturer').value.trim(),
+        year: document.getElementById('f_year').value,
+        origModel: document.getElementById('f_origModel').value.trim(),
+        serial: document.getElementById('f_serial').value.trim(),
+        floors: document.getElementById('f_floors').value,
+        doorType: doorRadio ? doorRadio.value : "",
+        driveType: driveRadio ? driveRadio.value : "",
+        buttons: document.getElementById('f_buttons').value.trim(),
+        isModernized: isMod,
+        modBy: isMod ? document.getElementById('f_modBy').value.trim() : "",
+        modYear: isMod ? document.getElementById('f_modYear').value : "",
+        modModel: isMod ? document.getElementById('f_modModel').value.trim() : "",
+        modSerial: isMod ? document.getElementById('f_modSerial').value.trim() : "",
+        modButtons: isMod ? document.getElementById('f_modButtons').value.trim() : "",
+        notes: document.getElementById('f_notes').value.trim(),
+        photos: [...currentPhotos]
+      };
+
+      if (editingId) {
+        const index = elevators.findIndex(item => item.id === editingId);
+        if (index !== -1) {
+          elevators[index] = {
+            ...elevators[index],
+            ...formData
+          };
+          saveToStorage();
+          const updatedId = editingId;
+          resetFormState();
+          document.getElementById('addModal').classList.remove('open');
+          selectElevator(updatedId, false);
+          return;
+        }
+      }
+
+      const newItem = {
+        id: 'oem-' + Date.now(),
+        lat: pendingLatLng.lat,
+        lng: pendingLatLng.lng,
+        ...formData
+      };
+
+      elevators.unshift(newItem);
+      saveToStorage();
+      setDrawerState('half');
+      selectElevator(newItem.id, true);
+
+      resetFormState();
+      document.getElementById('addModal').classList.remove('open');
+    });
+
+        const searchInputEl = document.getElementById('searchInput');
+    const clearSearchBtn = document.getElementById('clearSearchBtn');
+
+    searchInputEl.addEventListener('input', (e) => {
+      searchQuery = e.target.value;
+      clearSearchBtn.classList.toggle('visible', searchQuery.trim().length > 0);
+      renderMap();
+    });
+
+    clearSearchBtn.addEventListener('click', () => {
+      searchQuery = '';
+      searchInputEl.value = '';
+      clearSearchBtn.classList.remove('visible');
+      renderMap();
+    });
+
+
+    document.querySelectorAll('#filterChips .chip').forEach(chip => {
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('#filterChips .chip').forEach(c => c.classList.remove('active'));
+        chip.classList.add('active');
+        currentFilter = chip.dataset.filter;
+        renderMap();
+      });
+    });
+    
+    const importBtn = document.getElementById('importBtn');
+    const importFileInput = document.getElementById('importFileInput');
+
+    importBtn.addEventListener('click', () => {
+      importFileInput.click();
+    });
+
+    importFileInput.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        try {
+          const parsed = JSON.parse(event.target.result);
+          let importedItems = [];
+
+          if (parsed && parsed.type === 'FeatureCollection' && Array.isArray(parsed.features)) {
+            importedItems = parsed.features
+              .filter(f => f && f.geometry && Array.isArray(f.geometry.coordinates))
+              .map((f, idx) => {
+                const props = f.properties || {};
+                const lng = Number(f.geometry.coordinates[0]);
+                const lat = Number(f.geometry.coordinates[1]);
+                return {
+                  id: props.id || `oem-imp-${Date.now()}-${idx}`,
+                  lat: isNaN(lat) ? Number(props.lat) : lat,
+                  lng: isNaN(lng) ? Number(props.lng) : lng,
+                  address: props.address || props.name || 'Nimetön kohde',
+                  city: props.city || '',
+                  status: statusMeta[props.status] ? props.status : 'yellow',
+                  manufacturer: props.manufacturer || '',
+                  year: props.year || '',
+                  origModel: props.origModel || '',
+                  serial: props.serial || '',
+                  floors: props.floors || '',
+                  doorType: props.doorType || '',
+                  driveType: props.driveType || '',
+                  buttons: props.buttons || '',
+                  isModernized: Boolean(props.isModernized),
+                  modBy: props.modBy || '',
+                  modYear: props.modYear || '',
+                  modModel: props.modModel || '',
+                  modSerial: props.modSerial || '',
+                  modButtons: props.modButtons || '',
+                  notes: props.notes || props.description || '',
+                  photos: Array.isArray(props.photos) ? props.photos : []
+                };
+              });
+          } else if (Array.isArray(parsed)) {
+            importedItems = parsed.filter(item => item && typeof item.lat === 'number' && typeof item.lng === 'number');
+          } else {
+            alert('Tiedostomuotoa ei tunnistettu.');
+            return;
+          }
+
+          if (importedItems.length === 0) {
+            alert('Tiedostosta ei löytynyt kelvollisia kohteita.');
+            return;
+          }
+
+          let addedCount = 0;
+          let updatedCount = 0;
+
+          importedItems.forEach(imp => {
+            if (isNaN(imp.lat) || isNaN(imp.lng)) return;
+            const existingIdx = elevators.findIndex(el => el.id === imp.id);
+            if (existingIdx !== -1) {
+              elevators[existingIdx] = { ...elevators[existingIdx], ...imp };
+              updatedCount++;
+            } else {
+              elevators.unshift(imp);
+              addedCount++;
+            }
+          });
+
+          saveToStorage();
+          if (elevators.length > 0) {
+            selectElevator(elevators[0].id, true);
+          } else {
+            renderMap();
+          }
+
+          alert(`Tuonti valmis! Lisätty ${addedCount} uutta kohdetta${updatedCount > 0 ? ` ja päivitetty ${updatedCount} olemassa olevaa` : ''}.`);
+        } catch (err) {
+          alert('Tiedoston lukeminen epäonnistui.');
+        } finally {
+          importFileInput.value = '';
+        }
+      };
+      reader.readAsText(file);
+    });
+
+    document.getElementById('exportBtn').addEventListener('click', () => {
+      const geojson = {
+        type: "FeatureCollection",
+        generator: "OpenElevatorMap",
+        features: elevators.map(e => ({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [Number(e.lng.toFixed(5)), Number(e.lat.toFixed(5))] },
+          properties: e
+        }))
+      };
+      const blob = new Blob([JSON.stringify(geojson, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'openelevatormap-export.geojson';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+        window.addEventListener('load', () => {
+      setTimeout(() => {
+        map.invalidateSize();
+        setDrawerState('collapsed');
+      }, 100);
+    });
+
+    populateSelects();
+    if (elevators.length > 0) {
+      selectElevator(elevators[0].id, false);
+    } else {
+      showEmptyState();
+    }
+    setDrawerState('collapsed');
+
+  </script>
+</body>
+</html>
