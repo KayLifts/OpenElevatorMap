@@ -6,7 +6,8 @@ Map of elevators in Finland for elevator spotting
 The app uses `public.elevators` as its shared data source. It expects the existing
 `id` UUID, `latitude`, `longitude`, `address`, `status`, and `data` columns, plus
 a unique `local_id` text column for IDs from browser storage. App-specific fields
-are stored in `data` as JSON.
+are stored in `data` as JSON. App status keys are mapped to the table's checked
+values (`locked`, `public`, `open`, `unknown`, `needs_info`, and `no_elevator`).
 
 On first successful load, each browser imports its existing
 `openelevatormap_data_v1` localStorage records without overwriting rows already

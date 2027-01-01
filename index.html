@@ -1170,6 +1170,17 @@
     const MIGRATION_KEY = 'openelevatormap_supabase_migrated_v1';
     const SUPABASE_URL = 'https://kvxpyuhsithldplfcvet.supabase.co';
     const SUPABASE_KEY = 'sb_publishable_sTwiyPUT5aE-2_S0a6Lf-Q_W1qF9Tea';
+    const DATABASE_STATUS = {
+      red: 'locked',
+      blue: 'public',
+      green: 'open',
+      yellow: 'unknown',
+      q: 'needs_info',
+      x: 'no_elevator'
+    };
+    const APP_STATUS = Object.fromEntries(
+      Object.entries(DATABASE_STATUS).map(([appStatus, databaseStatus]) => [databaseStatus, appStatus])
+    );
     const db = window.supabase?.createClient
       ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
       : null;
@@ -1229,12 +1240,13 @@
 
       const localId = String(item.id || generateElevatorId());
       const { id, lat, lng, address, status, ...details } = item;
+      const appStatus = Object.prototype.hasOwnProperty.call(DATABASE_STATUS, status) ? status : 'yellow';
       return {
         local_id: localId,
         latitude,
         longitude,
         address: String(address || ''),
-        status: String(status || 'yellow'),
+        status: DATABASE_STATUS[appStatus],
         data: details
       };
     }
@@ -1249,7 +1261,7 @@
         lat: Number(row.latitude),
         lng: Number(row.longitude),
         address: row.address,
-        status: row.status
+        status: APP_STATUS[row.status]
       };
     }
 
