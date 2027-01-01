@@ -1311,7 +1311,9 @@
           row.local_id = localId;
         }
 
-        if (!localStorage.getItem(MIGRATION_KEY) && cachedElevators.length > 0) {
+        const migrationPending = !localStorage.getItem(MIGRATION_KEY);
+        const databaseEmptyWithLocalData = rows.length === 0 && cachedElevators.length > 0;
+        if (cachedElevators.length > 0 && (migrationPending || databaseEmptyWithLocalData)) {
           await upsertElevators(cachedElevators, true);
           rows = await fetchElevatorRows();
         }

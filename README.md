@@ -11,8 +11,9 @@ values (`locked`, `public`, `open`, `unknown`, `needs_info`, and `no_elevator`).
 
 On first successful load, each browser imports its existing
 `openelevatormap_data_v1` localStorage records without overwriting rows already
-in Supabase. Subsequent adds, edits, deletes, and imports are written to the
-database.
+in Supabase. If the database is empty but local records remain, it imports them
+even if that browser's migration marker was previously set. Subsequent adds,
+edits, deletes, and imports are written to the database.
 
 The current anonymous RLS policies permit anyone to read, add, edit, or delete
 every elevator. Do not use this setup for private data; public writes can be
