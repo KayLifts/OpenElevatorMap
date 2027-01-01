@@ -1163,13 +1163,178 @@
 
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
   <script>
     const STORAGE_KEY = 'openelevatormap_data_v1';
-    let elevators = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    const MIGRATION_KEY = 'openelevatormap_supabase_migrated_v1';
+    const SUPABASE_URL = 'https://kvxpyuhsithldplfcvet.supabase.co';
+    const SUPABASE_KEY = 'sb_publishable_sTwiyPUT5aE-2_S0a6Lf-Q_W1qF9Tea';
+    const db = window.supabase?.createClient
+      ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
+      : null;
+
+    function readCachedElevators() {
+      try {
+        const cached = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+        return Array.isArray(cached) ? cached : [];
+      } catch (error) {
+        console.error('Paikallisten hissitietojen lukeminen epäonnistui:', error);
+        return [];
+      }
+    }
+
+    let elevators = readCachedElevators();
+    let databaseReady = false;
+    let databaseInitError = null;
+
+    function escapeHtml(value) {
+      return String(value ?? '').replace(/[&<>"']/g, char => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+      })[char]);
+    }
+
+    function safePhotoUrl(value) {
+      if (typeof value !== 'string') return '';
+      if (/^data:image\/(?:jpeg|png|gif|webp);base64,/i.test(value)) return value;
+      try {
+        const url = new URL(value, window.location.href);
+        return url.protocol === 'https:' ? url.href : '';
+      } catch {
+        return '';
+      }
+    }
+
+    function generateElevatorId() {
+      const suffix = window.crypto?.randomUUID
+        ? window.crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      return `oem-${suffix}`;
+    }
 
     function saveToStorage() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(elevators));
+    }
+
+    function toDatabaseRow(item) {
+      const latitude = Number(item.lat);
+      const longitude = Number(item.lng);
+      if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+        throw new Error(`Invalid coordinates for elevator ${item.id || '(missing id)'}`);
+      }
+
+      const localId = String(item.id || generateElevatorId());
+      const { id, lat, lng, address, status, ...details } = item;
+      return {
+        local_id: localId,
+        latitude,
+        longitude,
+        address: String(address || ''),
+        status: String(status || 'yellow'),
+        data: details
+      };
+    }
+
+    function fromDatabaseRow(row) {
+      const details = row.data && typeof row.data === 'object' && !Array.isArray(row.data)
+        ? row.data
+        : {};
+      return {
+        ...details,
+        id: row.local_id || String(row.id),
+        lat: Number(row.latitude),
+        lng: Number(row.longitude),
+        address: row.address,
+        status: row.status
+      };
+    }
+
+    async function upsertElevators(items, ignoreDuplicates = false) {
+      if (items.length === 0) return;
+      const { error } = await db
+        .from('elevators')
+        .upsert(items.map(toDatabaseRow), {
+          onConflict: 'local_id',
+          ignoreDuplicates
+        });
+      if (error) throw error;
+    }
+
+    async function fetchElevatorRows() {
+      if (!db) throw new Error('Supabase client failed to load');
+      const rows = [];
+      const pageSize = 1000;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await db
+          .from('elevators')
+          .select('id, local_id, latitude, longitude, address, status, data')
+          .order('id')
+          .range(offset, offset + pageSize - 1);
+        if (error) throw error;
+        rows.push(...data);
+        if (data.length < pageSize) return rows;
+      }
+    }
+
+    async function initializeDatabase() {
+      const cachedElevators = readCachedElevators();
+      try {
+        let rows = await fetchElevatorRows();
+
+        for (const row of rows) {
+          if (row.local_id) continue;
+          const localId = typeof row.data?.id === 'string' && row.data.id
+            ? row.data.id
+            : String(row.id);
+          const { error } = await db
+            .from('elevators')
+            .update({ local_id: localId })
+            .eq('id', row.id)
+            .is('local_id', null);
+          if (error) throw error;
+          row.local_id = localId;
+        }
+
+        if (!localStorage.getItem(MIGRATION_KEY) && cachedElevators.length > 0) {
+          await upsertElevators(cachedElevators, true);
+          rows = await fetchElevatorRows();
+        }
+
+        localStorage.setItem(MIGRATION_KEY, 'true');
+        elevators = rows.map(fromDatabaseRow);
+        saveToStorage();
+        databaseReady = true;
+        console.log('Supabase-yhteys alustettu; hissit ladattu:', elevators.length);
+      } catch (error) {
+        databaseInitError = error;
+        elevators = cachedElevators;
+        console.error('Supabase-hissitietojen lataaminen tai siirto epäonnistui:', error);
+        alert('Tietokantayhteys epäonnistui. Paikalliset tiedot näytetään, mutta muutoksia ei tallenneta tietokantaan.');
+      }
+
+      populateSelects();
+      if (elevators.length > 0) {
+        selectElevator(elevators[0].id, false);
+      } else {
+        showEmptyState();
+      }
+      setDrawerState('collapsed');
+    }
+
+    const databaseReadyPromise = initializeDatabase();
+
+    async function requireDatabase() {
+      await databaseReadyPromise;
+      if (!databaseReady) throw databaseInitError || new Error('Database is not ready');
+    }
+
+    function reportDatabaseWriteError(action, error) {
+      console.error(`Supabase ${action} epäonnistui:`, error);
+      alert('Tallennus tietokantaan epäonnistui. Muutoksia ei tehty.');
     }
 
     const statusMeta = {
@@ -1305,11 +1470,14 @@ function renderTagsModal(filterText = '') {
   }
 
   listEl.innerHTML = allTags.map(({ tag, count }) => `
-    <button type="button" class="auto-tag-pill ${activeTag === tag ? 'active' : ''}" onclick="toggleTagFilter('${tag}')">
-      <span>${tag}</span>
+    <button type="button" class="auto-tag-pill ${activeTag === tag ? 'active' : ''}" data-tag="${escapeHtml(tag)}">
+      <span>${escapeHtml(tag)}</span>
       <span class="auto-tag-count mono">${count}</span>
     </button>
   `).join('');
+  listEl.querySelectorAll('[data-tag]').forEach(button => {
+    button.addEventListener('click', () => toggleTagFilter(button.dataset.tag));
+  });
 }
 
 function toggleTagFilter(tag) {
@@ -1503,7 +1671,9 @@ document.getElementById('clearTagFilterBtn').addEventListener('click', () => {
 
       list.forEach(item => {
         const isSel = item.id === selectedId;
-        const meta = statusMeta[item.status] || statusMeta.yellow;
+        const meta = Object.prototype.hasOwnProperty.call(statusMeta, item.status)
+          ? statusMeta[item.status]
+          : statusMeta.yellow;
         let html = '';
         let size = 16;
 
@@ -1528,8 +1698,9 @@ document.getElementById('clearTagFilterBtn').addEventListener('click', () => {
         const marker = L.marker([item.lat, item.lng], { icon }).addTo(markersLayer);
 
         if (isSel) {
-          const labelText = `${item.address}${item.manufacturer ? ' · ' + item.manufacturer : ''}`;
-          marker.bindTooltip(labelText, {
+          const label = document.createElement('span');
+          label.textContent = `${item.address}${item.manufacturer ? ' · ' + item.manufacturer : ''}`;
+          marker.bindTooltip(label, {
             permanent: true,
             direction: 'top',
             offset: [0, -10],
@@ -1553,7 +1724,7 @@ document.getElementById('clearTagFilterBtn').addEventListener('click', () => {
       renderMap();
     }
 
-    function handleDeleteClick(id) {
+    async function handleDeleteClick(id) {
       const btn = document.getElementById('deleteElevatorBtn');
       if (!btn) return;
 
@@ -1572,6 +1743,18 @@ document.getElementById('clearTagFilterBtn').addEventListener('click', () => {
       }
 
       clearTimeout(deleteConfirmTimer);
+      try {
+        await requireDatabase();
+        const { error } = await db
+          .from('elevators')
+          .delete()
+          .eq('local_id', id);
+        if (error) throw error;
+      } catch (error) {
+        reportDatabaseWriteError('poisto', error);
+        return;
+      }
+
       elevators = elevators.filter(e => e.id !== id);
       saveToStorage();
 
@@ -1585,12 +1768,19 @@ document.getElementById('clearTagFilterBtn').addEventListener('click', () => {
     function renderPhotoPreview() {
       const wrap = document.getElementById('photoPreview');
       if (!wrap) return;
-      wrap.innerHTML = currentPhotos.map((src, idx) => `
-        <div class="photo-preview-item">
-          <img src="${src}" alt="Hissikuva" />
-          <button type="button" class="photo-remove-btn" onclick="removePhoto(${idx})">✕</button>
-        </div>
-      `).join('');
+      wrap.innerHTML = currentPhotos.map((src, idx) => {
+        const safeSrc = safePhotoUrl(src);
+        if (!safeSrc) return '';
+        return `
+          <div class="photo-preview-item">
+            <img src="${escapeHtml(safeSrc)}" alt="Hissikuva" />
+            <button type="button" class="photo-remove-btn" data-remove-photo="${idx}">✕</button>
+          </div>
+        `;
+      }).join('');
+      wrap.querySelectorAll('[data-remove-photo]').forEach(button => {
+        button.addEventListener('click', () => removePhoto(Number(button.dataset.removePhoto)));
+      });
     }
 
     function removePhoto(index) {
@@ -1651,11 +1841,13 @@ document.getElementById('clearTagFilterBtn').addEventListener('click', () => {
       document.getElementById('f_floors').value = item.floors || '';
       document.getElementById('f_buttons').value = item.buttons || '';
 
-      const doorRadio = document.querySelector(`input[name="f_doorType"][value="${item.doorType}"]`);
-      if (doorRadio) doorRadio.checked = true;
+      document.querySelectorAll('input[name="f_doorType"]').forEach(radio => {
+        radio.checked = radio.value === item.doorType;
+      });
 
-      const driveRadio = document.querySelector(`input[name="f_driveType"][value="${item.driveType}"]`);
-      if (driveRadio) driveRadio.checked = true;
+      document.querySelectorAll('input[name="f_driveType"]').forEach(radio => {
+        radio.checked = radio.value === item.driveType;
+      });
 
       const isMod = Boolean(item.isModernized);
       document.getElementById('f_isModernized').checked = isMod;
@@ -1691,7 +1883,9 @@ document.getElementById('clearTagFilterBtn').addEventListener('click', () => {
       if (!item) return;
       selectedId = id;
       clearTimeout(deleteConfirmTimer);
-      const meta = statusMeta[item.status] || statusMeta.yellow;
+      const meta = Object.prototype.hasOwnProperty.call(statusMeta, item.status)
+        ? statusMeta[item.status]
+        : statusMeta.yellow;
 
       if (panMap) {
         centerMapAboveDrawer(item.lat, item.lng);
@@ -1719,14 +1913,14 @@ document.getElementById('clearTagFilterBtn').addEventListener('click', () => {
       let specsHtml = '';
       if (item.status !== 'x') {
         specsHtml = `<div class="specs-grid">
-          <div class="spec-item"><span class="spec-label">Valmistaja</span><span class="spec-val">${item.manufacturer || 'Ei tietoa'}</span></div>
-          <div class="spec-item"><span class="spec-label">Valmistusvuosi (1891–2027)</span><span class="spec-val mono">${item.year || 'Ei tietoa'}</span></div>
-          ${(!item.isModernized || item.origModel) ? `<div class="spec-item"><span class="spec-label">Alkup. valmistusmalli</span><span class="spec-val">${item.origModel || 'Ei tietoa'}</span></div>` : ''}
-          <div class="spec-item"><span class="spec-label">Sarjanumero</span><span class="spec-val mono">${item.serial || 'Ei tietoa'}</span></div>
-          <div class="spec-item"><span class="spec-label">Kerrosten määrä</span><span class="spec-val">${item.floors ? item.floors + ' kerrosta' : 'Ei tietoa'}</span></div>
-          <div class="spec-item"><span class="spec-label">Hissin ovityyppi</span><span class="spec-val">${item.doorType || 'Ei tietoa'}</span></div>
-          <div class="spec-item"><span class="spec-label">Moottorityyppi</span><span class="spec-val">${item.driveType || 'Ei tietoa'}</span></div>
-          <div class="spec-item"><span class="spec-label">Painiketyyppi</span><span class="spec-val">${item.buttons || 'Ei tietoa'}</span></div>
+          <div class="spec-item"><span class="spec-label">Valmistaja</span><span class="spec-val">${escapeHtml(item.manufacturer || 'Ei tietoa')}</span></div>
+          <div class="spec-item"><span class="spec-label">Valmistusvuosi (1891–2027)</span><span class="spec-val mono">${escapeHtml(item.year || 'Ei tietoa')}</span></div>
+          ${(!item.isModernized || item.origModel) ? `<div class="spec-item"><span class="spec-label">Alkup. valmistusmalli</span><span class="spec-val">${escapeHtml(item.origModel || 'Ei tietoa')}</span></div>` : ''}
+          <div class="spec-item"><span class="spec-label">Sarjanumero</span><span class="spec-val mono">${escapeHtml(item.serial || 'Ei tietoa')}</span></div>
+          <div class="spec-item"><span class="spec-label">Kerrosten määrä</span><span class="spec-val">${item.floors ? escapeHtml(item.floors) + ' kerrosta' : 'Ei tietoa'}</span></div>
+          <div class="spec-item"><span class="spec-label">Hissin ovityyppi</span><span class="spec-val">${escapeHtml(item.doorType || 'Ei tietoa')}</span></div>
+          <div class="spec-item"><span class="spec-label">Moottorityyppi</span><span class="spec-val">${escapeHtml(item.driveType || 'Ei tietoa')}</span></div>
+          <div class="spec-item"><span class="spec-label">Painiketyyppi</span><span class="spec-val">${escapeHtml(item.buttons || 'Ei tietoa')}</span></div>
         </div>`;
       }
 
@@ -1734,43 +1928,62 @@ document.getElementById('clearTagFilterBtn').addEventListener('click', () => {
       if (item.isModernized && item.status !== 'x') {
         modHtml = `<div class="mod-card">
           <div class="mod-grid">
-            <div class="spec-item"><span class="spec-label">Modernisoija</span><span class="spec-val">${item.modBy || 'Ei tietoa'}</span></div>
-            <div class="spec-item"><span class="spec-label">Modernisointivuosi</span><span class="spec-val mono">${item.modYear || 'Ei tietoa'}</span></div>
-            <div class="spec-item"><span class="spec-label">Modernisointimalli</span><span class="spec-val">${item.modModel || 'tuntematon'}</span></div>
-            <div class="spec-item"><span class="spec-label">Modernisoinnin sarjanumero</span><span class="spec-val mono">${item.modSerial || 'ei muuttunut'}</span></div>
-            <div class="spec-item"><span class="spec-label">Mod-painiketyyppi</span><span class="spec-val">${item.modButtons || 'Ei tietoa'}</span></div>
+            <div class="spec-item"><span class="spec-label">Modernisoija</span><span class="spec-val">${escapeHtml(item.modBy || 'Ei tietoa')}</span></div>
+            <div class="spec-item"><span class="spec-label">Modernisointivuosi</span><span class="spec-val mono">${escapeHtml(item.modYear || 'Ei tietoa')}</span></div>
+            <div class="spec-item"><span class="spec-label">Modernisointimalli</span><span class="spec-val">${escapeHtml(item.modModel || 'tuntematon')}</span></div>
+            <div class="spec-item"><span class="spec-label">Modernisoinnin sarjanumero</span><span class="spec-val mono">${escapeHtml(item.modSerial || 'ei muuttunut')}</span></div>
+            <div class="spec-item"><span class="spec-label">Mod-painiketyyppi</span><span class="spec-val">${escapeHtml(item.modButtons || 'Ei tietoa')}</span></div>
           </div>
         </div>`;
       }
 
       document.getElementById('detailContent').innerHTML = `
         <div class="title-line">
-          <span class="detail-title">${item.address}</span>
+          <span class="detail-title">${escapeHtml(item.address)}</span>
           <span class="status-pill" style="background:${meta.color}22; color:${meta.color}; border-color:${meta.color}66;">${meta.label}</span>
         </div>
-        <div class="detail-sub">${item.city ? item.city + ' · ' : ''}<span class="mono">${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}</span></div>
+        <div class="detail-sub">${item.city ? escapeHtml(item.city) + ' · ' : ''}<span class="mono">${item.lat.toFixed(5)}, ${item.lng.toFixed(5)}</span></div>
         <div class="card-actions-row">
-          <button class="ai-json-toggle" onclick="toggleJson()">Näytä AI-JSON</button>
-          <button class="edit-btn" onclick="openEditModal('${item.id}')">Muokkaa</button>
-          <button class="delete-btn" id="deleteElevatorBtn" onclick="handleDeleteClick('${item.id}')">Poista kohde</button>
+          <button class="ai-json-toggle" data-action="toggle-json">Näytä AI-JSON</button>
+          <button class="edit-btn" data-action="edit">Muokkaa</button>
+          <button class="delete-btn" id="deleteElevatorBtn" data-action="delete">Poista kohde</button>
         </div>
-        <pre class="json-box mono" id="jsonBox">${JSON.stringify(aiJson, null, 2)}</pre>
+        <pre class="json-box mono" id="jsonBox">${escapeHtml(JSON.stringify(aiJson, null, 2))}</pre>
         ${specsHtml}
         ${modHtml}
 ${(() => {
   const itemTags = generateTagsForElevator(item);
   if (!itemTags.length) return '';
   return `<div class="detail-tags-row">
-    ${itemTags.map(t => `<span class="mini-tag" onclick="toggleTagFilter('${t}')">${t}</span>`).join('')}
+    ${itemTags.map(t => `<span class="mini-tag" data-tag="${escapeHtml(t)}">${escapeHtml(t)}</span>`).join('')}
   </div>`;
 })()}
-        ${item.notes ? `<div class="notes-text">${item.notes}</div>` : ''}
-        ${(item.photos && item.photos.length > 0) ? `
+        ${item.notes ? `<div class="notes-text">${escapeHtml(item.notes)}</div>` : ''}
+        ${(Array.isArray(item.photos) && item.photos.length > 0) ? `
           <div class="photo-gallery">
-            ${item.photos.map(src => `<img src="${src}" class="photo-thumb" onclick="window.open('${src}', '_blank')" alt="Kuva hissistä" />`).join('')}
+            ${item.photos.map(src => {
+              const safeSrc = safePhotoUrl(src);
+              return safeSrc
+                ? `<img src="${escapeHtml(safeSrc)}" data-photo-url="${escapeHtml(safeSrc)}" class="photo-thumb" alt="Kuva hissistä" />`
+                : '';
+            }).join('')}
           </div>
         ` : ''}
       `;
+
+      const detailContent = document.getElementById('detailContent');
+      detailContent.querySelector('[data-action="toggle-json"]').addEventListener('click', toggleJson);
+      detailContent.querySelector('[data-action="edit"]').addEventListener('click', () => openEditModal(item.id));
+      detailContent.querySelector('[data-action="delete"]').addEventListener('click', () => handleDeleteClick(item.id));
+      detailContent.querySelectorAll('[data-tag]').forEach(tag => {
+        tag.addEventListener('click', () => toggleTagFilter(tag.dataset.tag));
+      });
+      detailContent.querySelectorAll('[data-photo-url]').forEach(photo => {
+        photo.addEventListener('click', () => {
+          const url = safePhotoUrl(photo.dataset.photoUrl);
+          if (url) window.open(url, '_blank', 'noopener,noreferrer');
+        });
+      });
 
       renderMap();
     }
@@ -1827,7 +2040,7 @@ ${(() => {
       document.getElementById('elevatorFieldsWrapper').style.display = e.target.value === 'x' ? 'none' : 'block';
     });
 
-    document.getElementById('elevatorForm').addEventListener('submit', (e) => {
+    document.getElementById('elevatorForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!pendingLatLng && !editingId) return;
 
@@ -1860,10 +2073,18 @@ ${(() => {
       if (editingId) {
         const index = elevators.findIndex(item => item.id === editingId);
         if (index !== -1) {
-          elevators[index] = {
+          const updatedItem = {
             ...elevators[index],
             ...formData
           };
+          try {
+            await requireDatabase();
+            await upsertElevators([updatedItem]);
+          } catch (error) {
+            reportDatabaseWriteError('päivitys', error);
+            return;
+          }
+          elevators[index] = updatedItem;
           saveToStorage();
           const updatedId = editingId;
           resetFormState();
@@ -1874,11 +2095,19 @@ ${(() => {
       }
 
       const newItem = {
-        id: 'oem-' + Date.now(),
+        id: generateElevatorId(),
         lat: pendingLatLng.lat,
         lng: pendingLatLng.lng,
         ...formData
       };
+
+      try {
+        await requireDatabase();
+        await upsertElevators([newItem]);
+      } catch (error) {
+        reportDatabaseWriteError('lisäys', error);
+        return;
+      }
 
       elevators.unshift(newItem);
       saveToStorage();
@@ -1927,7 +2156,7 @@ ${(() => {
       if (!file) return;
 
       const reader = new FileReader();
-      reader.onload = (event) => {
+      reader.onload = async (event) => {
         try {
           const parsed = JSON.parse(event.target.result);
           let importedItems = [];
@@ -1940,12 +2169,12 @@ ${(() => {
                 const lng = Number(f.geometry.coordinates[0]);
                 const lat = Number(f.geometry.coordinates[1]);
                 return {
-                  id: props.id || `oem-imp-${Date.now()}-${idx}`,
+                  id: props.id || generateElevatorId(),
                   lat: isNaN(lat) ? Number(props.lat) : lat,
                   lng: isNaN(lng) ? Number(props.lng) : lng,
                   address: props.address || props.name || 'Nimetön kohde',
                   city: props.city || '',
-                  status: statusMeta[props.status] ? props.status : 'yellow',
+                  status: Object.prototype.hasOwnProperty.call(statusMeta, props.status) ? props.status : 'yellow',
                   manufacturer: props.manufacturer || '',
                   year: props.year || '',
                   origModel: props.origModel || '',
@@ -1976,21 +2205,43 @@ ${(() => {
             return;
           }
 
+          importedItems = importedItems
+            .filter(item => Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng)))
+            .map((item, idx) => ({
+              ...item,
+              id: String(item.id || generateElevatorId())
+            }));
+
+          if (importedItems.length === 0) {
+            alert('Tiedostosta ei löytynyt kelvollisia koordinaatteja.');
+            return;
+          }
+
           let addedCount = 0;
           let updatedCount = 0;
+          const nextElevators = [...elevators];
 
           importedItems.forEach(imp => {
-            if (isNaN(imp.lat) || isNaN(imp.lng)) return;
-            const existingIdx = elevators.findIndex(el => el.id === imp.id);
+            const existingIdx = nextElevators.findIndex(el => el.id === imp.id);
             if (existingIdx !== -1) {
-              elevators[existingIdx] = { ...elevators[existingIdx], ...imp };
+              nextElevators[existingIdx] = { ...nextElevators[existingIdx], ...imp };
               updatedCount++;
             } else {
-              elevators.unshift(imp);
+              nextElevators.unshift(imp);
               addedCount++;
             }
           });
 
+          try {
+            await requireDatabase();
+            const uniqueImports = [...new Map(importedItems.map(item => [item.id, item])).values()];
+            await upsertElevators(uniqueImports);
+          } catch (error) {
+            reportDatabaseWriteError('tuonti', error);
+            return;
+          }
+
+          elevators = nextElevators;
           saveToStorage();
           if (elevators.length > 0) {
             selectElevator(elevators[0].id, true);
@@ -2034,42 +2285,6 @@ ${(() => {
       }, 100);
     });
 
-    populateSelects();
-    if (elevators.length > 0) {
-      selectElevator(elevators[0].id, false);
-    } else {
-      showEmptyState();
-    }
-    setDrawerState('collapsed');
-
-  </script>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script>
-    const { createClient } = supabase;
-
-    const SUPABASE_URL = 'https://kvxpyuhsithldplfcvet.supabase.co';
-    const SUPABASE_KEY = 'sb_publishable_sTwiyPUT5aE-2_S0a6Lf-Q_W1qF9Tea';
-
-    const db = createClient(SUPABASE_URL, SUPABASE_KEY);
-
-    console.log('Supabase-yhteys alustettu');
-
-    async function testDatabaseConnection() {
-      const { data, error } = await db
-          .from('elevators')
-          .select('id')
-          .limit(5);
-
-      if (error) {
-        console.error('Tietokantavirhe:', error);
-        return;
-      }
-
-      console.log('Tietokantayhteys toimii!');
-      console.log('Löytyneet hissit:', data);
-    }
-
-    testDatabaseConnection();
   </script>
 </body>
 </html>
