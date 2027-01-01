@@ -2043,5 +2043,33 @@ ${(() => {
     setDrawerState('collapsed');
 
   </script>
+  <script src_"https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script>
+    const { createClient } = supabase
+
+    const SUPABASE_URL = 'https://kvxpyuhsithldplfcvet.supabase.co/rest/v1/';
+    const SUPABASE_KEY = 'sb_publishable_sTwiyPUT5aE-2_S0a6Lf-Q_W1qF9Tea';
+
+    const db = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+    console.log('Supabase-yhteys alustettu');
+
+    async function testDatabaseConnection() {
+      const { data, error } = await db
+          .from('elevators')
+          .select('id')
+          .limit(5);
+
+      if (error) {
+        console.error('Tietokantavirhe:', error);
+        return;
+      }
+
+      console.log('Tietokantayhteys toimii!');
+      console.log('Löytyneet hissit:', data);
+    }
+
+    testDatabaseConnection();
+  </script>
 </body>
 </html>
