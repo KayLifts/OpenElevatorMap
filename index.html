@@ -1227,10 +1227,6 @@
       return `oem-${suffix}`;
     }
 
-    function saveToStorage() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(elevators));
-    }
-
     function toDatabaseRow(item) {
       const latitude = Number(item.lat);
       const longitude = Number(item.lng);
@@ -1311,18 +1307,29 @@
           row.local_id = localId;
         }
 
-        const migrationPending = !localStorage.getItem(MIGRATION_KEY);
+        let migrationPending = false;
+        try {
+          migrationPending = !localStorage.getItem(MIGRATION_KEY);
+        } catch (error) {
+          console.warn('Paikallisen siirron tilan lukeminen epäonnistui:', error);
+          migrationPending = true;
+        }
         const databaseEmptyWithLocalData = rows.length === 0 && cachedElevators.length > 0;
         if (cachedElevators.length > 0 && (migrationPending || databaseEmptyWithLocalData)) {
           await upsertElevators(cachedElevators, true);
           rows = await fetchElevatorRows();
         }
 
-        localStorage.setItem(MIGRATION_KEY, 'true');
         elevators = rows.map(fromDatabaseRow);
-        saveToStorage();
         databaseReady = true;
         console.log('Supabase-yhteys alustettu; hissit ladattu:', elevators.length);
+
+        try {
+          localStorage.setItem(MIGRATION_KEY, 'true');
+          localStorage.removeItem(STORAGE_KEY);
+        } catch (error) {
+          console.warn('Paikallisen hissivälimuistin siivoaminen epäonnistui:', error);
+        }
       } catch (error) {
         databaseInitError = error;
         elevators = cachedElevators;
@@ -1770,7 +1777,6 @@ document.getElementById('clearTagFilterBtn').addEventListener('click', () => {
       }
 
       elevators = elevators.filter(e => e.id !== id);
-      saveToStorage();
 
       if (elevators.length > 0) {
         selectElevator(elevators[0].id, false);
@@ -2099,7 +2105,6 @@ ${(() => {
             return;
           }
           elevators[index] = updatedItem;
-          saveToStorage();
           const updatedId = editingId;
           resetFormState();
           document.getElementById('addModal').classList.remove('open');
@@ -2124,7 +2129,6 @@ ${(() => {
       }
 
       elevators.unshift(newItem);
-      saveToStorage();
       setDrawerState('half');
       selectElevator(newItem.id, true);
 
@@ -2256,7 +2260,6 @@ ${(() => {
           }
 
           elevators = nextElevators;
-          saveToStorage();
           if (elevators.length > 0) {
             selectElevator(elevators[0].id, true);
           } else {
